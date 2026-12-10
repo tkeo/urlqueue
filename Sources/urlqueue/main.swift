@@ -23,8 +23,10 @@ var retainedDelegate: AnyObject?
 let args = Array(CommandLine.arguments.dropFirst())
 
 if args.isEmpty || args.first == "gui" {
-    // CLI が裏で起動したときは --background が付く。ウィンドウは出さない。
-    launchGUI(showWindow: !args.contains("--background"))
+    // 起動時はメニューバーに常駐するだけで、ウィンドウは出さずフォーカスも奪わない。
+    // 明示的に頼まれたとき（urlqueue window / add --front）だけ --window が付く。
+    // --background は以前からの呼び出しを壊さないために受け付けるだけで、今は既定の挙動。
+    launchGUI(showWindow: args.contains("--window"))
 } else {
     exit(CLI.run(args))
 }

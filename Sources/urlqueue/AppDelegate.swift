@@ -14,12 +14,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 直前に見えていた項目の ID。nil は「まだ一度も読んでいない」= 起動直後。
     private var knownItemIDs: Set<UUID>?
 
-    /// 起動直後に一覧ウィンドウを出すか（CLI からの追加で前面化する場合は true）
-    var showWindowOnLaunch: Bool = true
+    /// 起動直後に一覧ウィンドウを出すか。
+    /// 既定は false＝メニューバーに常駐するだけ。ログイン項目に入れても作業の邪魔をしない。
+    var showWindowOnLaunch: Bool = false
 
     /// デフォルトブラウザとして URL を受け取って起動された場合は true。
     /// このときはウィンドウを出さず、フォーカスも奪わない。
     private var launchedToHandleURL = false
+
+    /// 起動直後に前面へ出てしまったら自分から降りる、という予定が立っているか。
+    private var pendingFocusYield = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.start()
@@ -30,12 +34,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // application(_:open:) は didFinishLaunching の直後に来ることがあるので、
         // URL 受信の有無が確定するまで 1 ターン待ってから判断する。
-        if showWindowOnLaunch {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.launchedToHandleURL else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.showWindowOnLaunch && !self.launchedToHandleURL {
                 self.showWindow()
+            } else {
+                self.armFocusYield()
             }
         }
+    }
+
+    /// `open -a` やログイン項目から起動されると、ウィンドウが無くてもアプリが前面に出て
+    /// メニューバーとキーボードフォーカスを持っていってしまう。すぐ自分から降りて返す。
+    ///
+    /// 前面化は起動直後の deactivate() に間に合わず後から来ることがあるので、
+    /// 「降りる予定」を立てておき applicationDidBecomeActive でも拾う。
+    /// ユーザーが自分でアイコンを押したときまで降りないよう、予定は短時間で失効させる。
+    private func armFocusYield() {
+        pendingFocusYield = true
+        yieldFocusIfPending()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.pendingFocusYield = false
+        }
+    }
+
+    private func yieldFocusIfPending() {
+        guard pendingFocusYield, NSApp.isActive else { return }
+        pendingFocusYield = false
+        NSApp.deactivate()
     }
 
     /// 自分がデフォルトブラウザのときに他アプリから渡される URL。
@@ -79,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         // システム設定側でデフォルトブラウザが変わっている可能性があるので取り直す
         store.refreshBrowserState()
+        yieldFocusIfPending()
     }
 
     /// URL を受け取ったことが分かるように、メニューバーのアイコンを一瞬光らせる
@@ -102,12 +129,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.title = "URL Queue"
         win.contentView = hosting
         win.isReleasedWhenClosed = false
+        // 別の Space に置き去りだと、開いたつもりでも画面に出てこない。
+        // 呼ばれたら今見ている Space へ連れてくる。
+        win.collectionBehavior.insert(.moveToActiveSpace)
         win.center()
         win.setFrameAutosaveName("UrlQueueMainWindow")
         window = win
     }
 
     @objc func showWindow() {
+        // 明示的に開くよう頼まれた。もう降りない。
+        pendingFocusYield = false
         popover?.performClose(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -135,6 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePopover() {
+        // ユーザーが自分でアイコンを押した。降りるとポップオーバーが閉じてしまう。
+        pendingFocusYield = false
         guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)

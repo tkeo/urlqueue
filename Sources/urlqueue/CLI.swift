@@ -18,6 +18,7 @@ enum CLI {
       urlqueue open --all            すべて開いて削除
       urlqueue remove <番号>...      開かずに削除
       urlqueue clear                 すべて削除
+      urlqueue window                一覧ウィンドウを開く（必要ならアプリも起動）
       urlqueue gui                   GUI を起動（.app から呼ばれる）
       urlqueue path                  キューファイルのパスを表示
 
@@ -52,6 +53,10 @@ enum CLI {
         switch first {
         case "--help", "-h", "help":
             print(usage)
+            return 0
+
+        case "window", "show":
+            launchApp(activate: true)
             return 0
 
         case "path":
@@ -462,10 +467,8 @@ enum CLI {
 
         let config = NSWorkspace.OpenConfiguration()
         config.activates = activate
-        if !activate {
-            // 新規起動でもウィンドウを出さないよう GUI 側へ伝える
-            config.arguments = ["gui", "--background"]
-        }
+        // 新規起動時の挙動を GUI 側へ伝える。既定はウィンドウなし。
+        config.arguments = activate ? ["gui", "--window"] : ["gui", "--background"]
 
         let semaphore = DispatchSemaphore(value: 0)
         NSWorkspace.shared.openApplication(at: bundle, configuration: config) { _, error in
